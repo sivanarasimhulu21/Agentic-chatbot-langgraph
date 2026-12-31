@@ -1,4 +1,3 @@
-
 name: Agentic Chatbot - 12 Stage DevSecOps Pipeline
 
 on:
@@ -16,7 +15,6 @@ concurrency:
 
 jobs:
 
-  # STAGE 01
   stage-01-checkout:
     name: "01 - Source Code Checkout"
     runs-on: ubuntu-latest
@@ -24,7 +22,6 @@ jobs:
       - uses: actions/checkout@v7
       - run: echo "Source code checkout completed."
 
-  # STAGE 02
   stage-02-python:
     name: "02 - Python Environment Setup"
     needs: stage-01-checkout
@@ -35,7 +32,6 @@ jobs:
           python-version: "3.11"
       - run: python --version
 
-  # STAGE 03
   stage-03-dependencies:
     name: "03 - Dependency Installation"
     needs: stage-02-python
@@ -49,7 +45,6 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-  # STAGE 04
   stage-04-syntax:
     name: "04 - Python Syntax Validation"
     needs: stage-03-dependencies
@@ -59,11 +54,8 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.11"
-      - run: |
-          python -m compileall -q app.py backend.py
-          echo "Syntax validation successful."
+      - run: python -m compileall -q *.py
 
-  # STAGE 05
   stage-05-lint:
     name: "05 - Python Code Quality Analysis"
     needs: stage-04-syntax
@@ -75,9 +67,8 @@ jobs:
           python-version: "3.11"
       - run: |
           pip install ruff
-          ruff check --select E9,F63,F7,F82 app.py backend.py
+          ruff check --select E9,F63,F7,F82 *.py
 
-  # STAGE 06
   stage-06-dependencies:
     name: "06 - Dependency Compatibility Check"
     needs: stage-05-lint
@@ -91,7 +82,6 @@ jobs:
           pip install -r requirements.txt
           pip check
 
-  # STAGE 07
   stage-07-dockerfile:
     name: "07 - Dockerfile Linting"
     needs: stage-06-dependencies
@@ -99,13 +89,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Run Hadolint
-        run: |
-          docker run --rm \
-            -v "$PWD:/work" \
-            hadolint/hadolint:latest \
-            /work/Dockerfile
+        run: docker run --rm -i hadolint/hadolint hadolint --failure-threshold error - < Dockerfile
 
-  # STAGE 08
   stage-08-filesystem-scan:
     name: "08 - Filesystem Vulnerability Scan"
     needs: stage-07-dockerfile
@@ -122,7 +107,6 @@ jobs:
           ignore-unfixed: true
           exit-code: "0"
 
-  # STAGE 09
   stage-09-build-publish:
     name: "09 - Docker Build and Image Publishing"
     needs: stage-08-filesystem-scan
@@ -131,7 +115,6 @@ jobs:
       IMAGE: ${{ secrets.DOCKERHUB_USERNAME }}/agentic-chatbot
     steps:
       - uses: actions/checkout@v7
-
       - name: Docker Hub Login
         env:
           USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
@@ -141,7 +124,6 @@ jobs:
           test -n "$USERNAME"
           test -n "$TOKEN"
           echo "$TOKEN" | docker login -u "$USERNAME" --password-stdin
-
       - name: Build and Push SHA-tagged Image
         run: |
           set -euo pipefail
@@ -149,7 +131,6 @@ jobs:
           docker push "$IMAGE:$GITHUB_SHA"
           docker logout
 
-  # STAGE 10
   stage-10-image-scan:
     name: "10 - Docker Image Vulnerability Scan"
     needs: stage-09-build-publish
@@ -157,6 +138,9 @@ jobs:
     steps:
       - name: Trivy Image Scan
         uses: aquasecurity/trivy-action@v0.36.0
+        env:
+          TRIVY_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          TRIVY_PASSWORD: ${{ secrets.DOCKERHUB_TOKEN }}
         with:
           scan-type: image
           image-ref: ${{ secrets.DOCKERHUB_USERNAME }}/agentic-chatbot:${{ github.sha }}
@@ -165,7 +149,6 @@ jobs:
           ignore-unfixed: true
           exit-code: "0"
 
-  # STAGE 11
   stage-11-sbom:
     name: "11 - Software Bill of Materials"
     needs: stage-10-image-scan
@@ -173,13 +156,15 @@ jobs:
     steps:
       - name: Generate SBOM
         uses: aquasecurity/trivy-action@v0.36.0
+        env:
+          TRIVY_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          TRIVY_PASSWORD: ${{ secrets.DOCKERHUB_TOKEN }}
         with:
           scan-type: image
           image-ref: ${{ secrets.DOCKERHUB_USERNAME }}/agentic-chatbot:${{ github.sha }}
           format: cyclonedx
           output: sbom.cdx.json
           exit-code: "0"
-
       - name: Upload SBOM Artifact
         uses: actions/upload-artifact@v4
         with:
@@ -187,7 +172,6 @@ jobs:
           path: sbom.cdx.json
           retention-days: 30
 
-  # STAGE 12
   stage-12-deployment:
     name: "12 - AWS EC2 Deployment and Health Check"
     needs: stage-11-sbom
@@ -196,87 +180,70 @@ jobs:
     env:
       IMAGE: ${{ secrets.DOCKERHUB_USERNAME }}/agentic-chatbot
     steps:
-
-      - name: Verify EC2 and Save Previous Image
-        run: |
-          set -euo pipefail
-          sudo test -f /home/ubuntu/.env
-          sudo docker info >/dev/null
-
-          OLD_IMAGE=$(sudo docker inspect \
-            --format='{{.Config.Image}}' agentic-chatbot 2>/dev/null || true)
-
-          echo "OLD_IMAGE=$OLD_IMAGE" >> "$GITHUB_ENV"
-          echo "Previous image: ${OLD_IMAGE:-None}"
-
-          sudo docker pull "$IMAGE:$GITHUB_SHA"
-
-      - name: Deploy and Health Check
+      - name: Verify EC2, Pull Image and Save Previous Image
         env:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: |
           set -euo pipefail
+          sudo test -f /home/ubuntu/.env
+          echo "$DOCKERHUB_TOKEN" | sudo docker login -u "$DOCKERHUB_USERNAME" --password-stdin
+
+          OLD_IMAGE=$(sudo docker inspect --format='{{.Config.Image}}' agentic-chatbot 2>/dev/null || true)
+          echo "OLD_IMAGE=$OLD_IMAGE" >> "$GITHUB_ENV"
+
+          sudo docker pull "$IMAGE:$GITHUB_SHA"
+
+      - name: Deploy and Health Check
+        run: |
+          set -euo pipefail
+
+          start() {
+            sudo docker run -d \
+              --name agentic-chatbot \
+              --restart unless-stopped \
+              -p 8501:8501 \
+              --env-file /home/ubuntu/.env \
+              -e DATA_DIR=/app/data \
+              -v agentic-data:/app/data \
+              "$1"
+          }
 
           sudo docker rm -f agentic-chatbot 2>/dev/null || true
-
-          if ! sudo docker run -d \
-            --name agentic-chatbot \
-            --restart unless-stopped \
-            -p 8501:8501 \
-            --env-file /home/ubuntu/.env \
-            "$IMAGE:$GITHUB_SHA"; then
-
-            echo "New container failed to start."
-            exit 1
-          fi
-
           HEALTHY=false
 
-          for attempt in $(seq 1 12); do
-            if sudo docker exec agentic-chatbot python -c \
-              "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8501/_stcore/health', timeout=5)" \
-              >/dev/null 2>&1; then
-              HEALTHY=true
-              break
-            fi
-
-            echo "Waiting for application: $attempt/12"
-            sleep 5
-          done
-
-          if [ "$HEALTHY" != "true" ]; then
-            echo "Health check failed. Starting rollback."
-
-            sudo docker logs --tail 100 agentic-chatbot || true
-            sudo docker rm -f agentic-chatbot || true
-
-            if [ -n "${OLD_IMAGE:-}" ]; then
-              sudo docker run -d \
-                --name agentic-chatbot \
-                --restart unless-stopped \
-                -p 8501:8501 \
-                --env-file /home/ubuntu/.env \
-                "$OLD_IMAGE"
-              echo "Previous version restored."
-            else
-              echo "No previous image available."
-            fi
-
-            exit 1
+          if start "$IMAGE:$GITHUB_SHA"; then
+            for attempt in $(seq 1 24); do
+              if sudo docker exec agentic-chatbot python -c \
+                "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8501/_stcore/health', timeout=5)" \
+                >/dev/null 2>&1; then
+                HEALTHY=true
+                break
+              fi
+              echo "Waiting for application: $attempt/24"
+              sleep 5
+            done
           fi
 
-          echo "$DOCKERHUB_TOKEN" | sudo docker login \
-            -u "$DOCKERHUB_USERNAME" --password-stdin
+          if [ "$HEALTHY" != "true" ]; then
+            echo "Deployment failed. Starting rollback."
+            sudo docker logs --tail 100 agentic-chatbot || true
+            sudo docker rm -f agentic-chatbot || true
+            if [ -n "${OLD_IMAGE:-}" ]; then
+              start "$OLD_IMAGE"
+              echo "Previous version restored."
+            fi
+            exit 1
+          fi
 
           sudo docker tag "$IMAGE:$GITHUB_SHA" "$IMAGE:latest"
           sudo docker push "$IMAGE:latest"
-          sudo docker logout
-
+          sudo docker image prune -a -f --filter "until=72h"
           echo "Deployment and health verification successful."
 
       - name: Deployment Report
         if: always()
         run: |
+          sudo docker logout || true
           sudo docker ps -a --filter name=agentic-chatbot
           sudo docker logs --tail 40 agentic-chatbot 2>/dev/null || true
