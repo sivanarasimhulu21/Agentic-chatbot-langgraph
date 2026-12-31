@@ -1,5 +1,5 @@
 
-name: Agentic Chatbot - 12 Stage DevSecOps CI/CD
+name: Agentic Chatbot - 12 Stage DevSecOps Pipeline
 
 on:
   push:
@@ -16,62 +16,103 @@ concurrency:
 
 jobs:
 
-  quality-security-build:
-    name: 12 Stage CI Pipeline
+  # STAGE 01
+  stage-01-checkout:
+    name: "01 - Source Code Checkout"
     runs-on: ubuntu-latest
-    timeout-minutes: 35
-
-    env:
-      IMAGE: ${{ secrets.DOCKERHUB_USERNAME }}/agentic-chatbot
-
     steps:
+      - uses: actions/checkout@v7
+      - run: echo "Source code checkout completed."
 
-      # STAGE 1
-      - name: "01 - Checkout Source Code"
-        uses: actions/checkout@v7
-
-      # STAGE 2
-      - name: "02 - Setup Python 3.11"
-        uses: actions/setup-python@v7
+  # STAGE 02
+  stage-02-python:
+    name: "02 - Python Environment Setup"
+    needs: stage-01-checkout
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.11"
-          cache: pip
-          cache-dependency-path: requirements.txt
+      - run: python --version
 
-      # STAGE 3
-      - name: "03 - Install Project Dependencies"
-        run: |
+  # STAGE 03
+  stage-03-dependencies:
+    name: "03 - Dependency Installation"
+    needs: stage-02-python
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
-          pip install ruff
 
-      # STAGE 4
-      - name: "04 - Python Syntax Validation"
-        run: |
+  # STAGE 04
+  stage-04-syntax:
+    name: "04 - Python Syntax Validation"
+    needs: stage-03-dependencies
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - run: |
           python -m compileall -q app.py backend.py
-          echo "Python syntax validation successful."
+          echo "Syntax validation successful."
 
-      # STAGE 5
-      - name: "05 - Python Code Quality Analysis"
-        run: |
+  # STAGE 05
+  stage-05-lint:
+    name: "05 - Python Code Quality Analysis"
+    needs: stage-04-syntax
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - run: |
+          pip install ruff
           ruff check --select E9,F63,F7,F82 app.py backend.py
 
-      # STAGE 6
-      - name: "06 - Python Dependency Validation"
-        run: |
+  # STAGE 06
+  stage-06-dependencies:
+    name: "06 - Dependency Compatibility Check"
+    needs: stage-05-lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - run: |
+          pip install -r requirements.txt
           pip check
 
-      # STAGE 7
-      - name: "07 - Dockerfile Linting"
+  # STAGE 07
+  stage-07-dockerfile:
+    name: "07 - Dockerfile Linting"
+    needs: stage-06-dependencies
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Run Hadolint
         run: |
           docker run --rm \
-            -i \
             -v "$PWD:/work" \
             hadolint/hadolint:latest \
-            hadolint /work/Dockerfile
+            /work/Dockerfile
 
-      # STAGE 8
-      - name: "08 - Filesystem Vulnerability Scan"
+  # STAGE 08
+  stage-08-filesystem-scan:
+    name: "08 - Filesystem Vulnerability Scan"
+    needs: stage-07-dockerfile
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Trivy Filesystem Scan
         uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: fs
@@ -81,14 +122,40 @@ jobs:
           ignore-unfixed: true
           exit-code: "0"
 
-      # STAGE 9
-      - name: "09 - Build Docker Image"
-        run: |
-          docker build --pull \
-            -t "$IMAGE:$GITHUB_SHA" .
+  # STAGE 09
+  stage-09-build-publish:
+    name: "09 - Docker Build and Image Publishing"
+    needs: stage-08-filesystem-scan
+    runs-on: ubuntu-latest
+    env:
+      IMAGE: ${{ secrets.DOCKERHUB_USERNAME }}/agentic-chatbot
+    steps:
+      - uses: actions/checkout@v7
 
-      # STAGE 10
-      - name: "10 - Container Vulnerability Scan"
+      - name: Docker Hub Login
+        env:
+          USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          test -n "$USERNAME"
+          test -n "$TOKEN"
+          echo "$TOKEN" | docker login -u "$USERNAME" --password-stdin
+
+      - name: Build and Push SHA-tagged Image
+        run: |
+          set -euo pipefail
+          docker build --pull -t "$IMAGE:$GITHUB_SHA" .
+          docker push "$IMAGE:$GITHUB_SHA"
+          docker logout
+
+  # STAGE 10
+  stage-10-image-scan:
+    name: "10 - Docker Image Vulnerability Scan"
+    needs: stage-09-build-publish
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trivy Image Scan
         uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: image
@@ -98,8 +165,13 @@ jobs:
           ignore-unfixed: true
           exit-code: "0"
 
-      # STAGE 11
-      - name: "11 - Generate Software Bill of Materials"
+  # STAGE 11
+  stage-11-sbom:
+    name: "11 - Software Bill of Materials"
+    needs: stage-10-image-scan
+    runs-on: ubuntu-latest
+    steps:
+      - name: Generate SBOM
         uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: image
@@ -108,66 +180,43 @@ jobs:
           output: sbom.cdx.json
           exit-code: "0"
 
-      # STAGE 12
-      - name: "12 - Publish Versioned Images to Docker Hub"
-        env:
-          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
-          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
-        run: |
-          set -euo pipefail
+      - name: Upload SBOM Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: agentic-chatbot-sbom
+          path: sbom.cdx.json
+          retention-days: 30
 
-          test -n "$DOCKERHUB_USERNAME"
-          test -n "$DOCKERHUB_TOKEN"
-
-          echo "$DOCKERHUB_TOKEN" | docker login \
-            -u "$DOCKERHUB_USERNAME" \
-            --password-stdin
-
-          docker tag "$IMAGE:$GITHUB_SHA" "$IMAGE:latest"
-
-          docker push "$IMAGE:$GITHUB_SHA"
-          docker push "$IMAGE:latest"
-
-          docker logout
-
-          echo "Docker Hub publishing completed."
-
-  # =========================================================
-  # AWS EC2 CONTINUOUS DEPLOYMENT
-  # =========================================================
-
-  deploy-to-ec2:
-    name: AWS EC2 Deployment and Rollback
-    needs: quality-security-build
+  # STAGE 12
+  stage-12-deployment:
+    name: "12 - AWS EC2 Deployment and Health Check"
+    needs: stage-11-sbom
     runs-on: self-hosted
     timeout-minutes: 15
-
     env:
       IMAGE: ${{ secrets.DOCKERHUB_USERNAME }}/agentic-chatbot
-
     steps:
 
-      - name: Verify EC2 Runner and Save Previous Image
+      - name: Verify EC2 and Save Previous Image
         run: |
           set -euo pipefail
-
           sudo test -f /home/ubuntu/.env
           sudo docker info >/dev/null
 
           OLD_IMAGE=$(sudo docker inspect \
             --format='{{.Config.Image}}' agentic-chatbot 2>/dev/null || true)
 
+          echo "OLD_IMAGE=$OLD_IMAGE" >> "$GITHUB_ENV"
           echo "Previous image: ${OLD_IMAGE:-None}"
-
-          echo "$OLD_IMAGE" > /tmp/agentic-chatbot-previous-image
 
           sudo docker pull "$IMAGE:$GITHUB_SHA"
 
-      - name: Deploy and Verify Application
+      - name: Deploy and Health Check
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: |
           set -euo pipefail
-
-          OLD_IMAGE=$(cat /tmp/agentic-chatbot-previous-image)
 
           sudo docker rm -f agentic-chatbot 2>/dev/null || true
 
@@ -182,42 +231,52 @@ jobs:
             exit 1
           fi
 
+          HEALTHY=false
+
           for attempt in $(seq 1 12); do
             if sudo docker exec agentic-chatbot python -c \
               "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8501/_stcore/health', timeout=5)" \
               >/dev/null 2>&1; then
-
-              echo "Application health check passed."
-              exit 0
+              HEALTHY=true
+              break
             fi
 
-            echo "Waiting for Streamlit health check: $attempt/12"
+            echo "Waiting for application: $attempt/12"
             sleep 5
           done
 
-          echo "Deployment health check failed."
-          sudo docker logs --tail 100 agentic-chatbot || true
+          if [ "$HEALTHY" != "true" ]; then
+            echo "Health check failed. Starting rollback."
 
-          sudo docker rm -f agentic-chatbot 2>/dev/null || true
+            sudo docker logs --tail 100 agentic-chatbot || true
+            sudo docker rm -f agentic-chatbot || true
 
-          if [ -n "$OLD_IMAGE" ]; then
-            echo "Rolling back to $OLD_IMAGE"
+            if [ -n "${OLD_IMAGE:-}" ]; then
+              sudo docker run -d \
+                --name agentic-chatbot \
+                --restart unless-stopped \
+                -p 8501:8501 \
+                --env-file /home/ubuntu/.env \
+                "$OLD_IMAGE"
+              echo "Previous version restored."
+            else
+              echo "No previous image available."
+            fi
 
-            sudo docker run -d \
-              --name agentic-chatbot \
-              --restart unless-stopped \
-              -p 8501:8501 \
-              --env-file /home/ubuntu/.env \
-              "$OLD_IMAGE"
-          else
-            echo "No previous image available for rollback."
+            exit 1
           fi
 
-          exit 1
+          echo "$DOCKERHUB_TOKEN" | sudo docker login \
+            -u "$DOCKERHUB_USERNAME" --password-stdin
 
-      - name: Deployment Summary and Container Logs
+          sudo docker tag "$IMAGE:$GITHUB_SHA" "$IMAGE:latest"
+          sudo docker push "$IMAGE:latest"
+          sudo docker logout
+
+          echo "Deployment and health verification successful."
+
+      - name: Deployment Report
         if: always()
         run: |
-          echo "EC2 deployment report"
           sudo docker ps -a --filter name=agentic-chatbot
           sudo docker logs --tail 40 agentic-chatbot 2>/dev/null || true
