@@ -166,7 +166,7 @@ jobs:
           output: sbom.cdx.json
           exit-code: "0"
       - name: Upload SBOM Artifact
-        uses: actions/upload-artifact@v7
+          uses: actions/upload-artifact@v7
         with:
           name: agentic-chatbot-sbom
           path: sbom.cdx.json
@@ -191,7 +191,7 @@ jobs:
 
           OLD_IMAGE=$(sudo docker inspect --format='{{.Config.Image}}' agentic-chatbot 2>/dev/null || true)
           echo "OLD_IMAGE=$OLD_IMAGE" >> "$GITHUB_ENV"
-
+          sudo docker image prune -a -f
           sudo docker pull "$IMAGE:$GITHUB_SHA"
 
       - name: Deploy and Health Check
