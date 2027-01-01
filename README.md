@@ -255,25 +255,25 @@ The screenshots below document the application, Docker image publishing, CI pipe
 
 ### Application and response handling
 
-![Initial frontend response rendering issue](screenshots/01-frontend-initial-response-issue.webp)
+![Initial frontend response rendering issue](screenshots/01-frontend-initial-response-issue.png)
 
-![Tool response debugging](screenshots/02-tool-response-debugging.webp)
+![Tool response debugging](screenshots/02-tool-response-debugging.png)
 
-![Deployed chatbot running on EC2](screenshots/04-live-ec2-chatbot.webp)
+![Deployed chatbot running on EC2](screenshots/04-live-ec2-chatbot.png)
 
 ### Docker image publishing
 
-![Docker Hub image push from local terminal](screenshots/03-docker-hub-image-push.webp)
+![Docker Hub image push from local terminal](screenshots/03-docker-hub-image-push.png)
 
 ### GitHub Actions pipeline
 
-![12 separate GitHub Actions jobs completed successfully, with SBOM artifact](screenshots/05-github-actions-12-stage-success.webp)
+![12 separate GitHub Actions jobs completed successfully, with SBOM artifact](screenshots/05-github-actions-12-stage-success.png)
 
-![GitHub Actions workflow run history](06-github-actions-workflow-runs.webp)
+![GitHub Actions workflow run history](06-github-actions-workflow-runs.png)
 
 ### EC2 runner storage incident
 
-![Self-hosted runner failed because the EC2 filesystem had no space left](screenshots/07-ec2-runner-disk-space-incident.webp)
+![Self-hosted runner failed because the EC2 filesystem had no space left](screenshots/07-ec2-runner-disk-space-incident.png
 
 ## Repository structure
 
