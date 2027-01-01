@@ -273,7 +273,7 @@ The screenshots below document the application, Docker image publishing, CI pipe
 
 ### EC2 runner storage incident
 
-![Self-hosted runner failed because the EC2 filesystem had no space left](screenshots/07-ec2-runner-disk-space-incident.png
+![Self-hosted runner failed because the EC2 filesystem had no space left](screenshots/07-ec2-runner-disk-space-incident.png)
 
 ## Repository structure
 
